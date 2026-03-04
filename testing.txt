@@ -2,7 +2,15 @@
 @EnableAsync
 public class AsyncConfig {
 }
+@Getter
+@Setter
+@AllArgsConstructor
+public class ExportJobStatus {
 
+    private String status; // PENDING, PROCESSING, COMPLETED, FAILED
+    private String filePath;
+    private String errorMessage;
+}
 @Configuration
 public class ExcelExecutorConfig {
 
