@@ -1,0 +1,156 @@
+@Configuration
+@EnableAsync
+public class AsyncConfig {
+}
+
+@Configuration
+public class ExcelExecutorConfig {
+
+    @Bean(name = "excelExecutor")
+    public Executor excelExecutor() {
+
+        ThreadPoolTaskExecutor executor = new ThreadPoolTaskExecutor();
+        executor.setCorePoolSize(2);      // small to avoid CPU contention
+        executor.setMaxPoolSize(4);
+        executor.setQueueCapacity(50);
+        executor.setThreadNamePrefix("excel-bg-");
+        executor.setRejectedExecutionHandler(new ThreadPoolExecutor.AbortPolicy());
+
+        executor.initialize();
+        return executor;
+    }
+}
+
+@Configuration
+public class ExcelExecutorConfig {
+
+    @Bean(name = "excelExecutor")
+    public Executor excelExecutor() {
+
+        ThreadPoolTaskExecutor executor = new ThreadPoolTaskExecutor();
+        executor.setCorePoolSize(2);      // small to avoid CPU contention
+        executor.setMaxPoolSize(4);
+        executor.setQueueCapacity(50);
+        executor.setThreadNamePrefix("excel-bg-");
+        executor.setRejectedExecutionHandler(new ThreadPoolExecutor.AbortPolicy());
+
+        executor.initialize();
+        return executor;
+    }
+}
+
+@Service
+@Slf4j
+public class ExcelExportService {
+
+    private static final String EXPORT_DIR = "/opt/app/exports/";
+
+    private final Map<String, ExportJobStatus> jobStore = new ConcurrentHashMap<>();
+
+    public String startExport(List<Employee> employees) {
+
+        String jobId = UUID.randomUUID().toString();
+
+        jobStore.put(jobId, new ExportJobStatus("PENDING", null, null));
+
+        generateExcelAsync(jobId, employees);
+
+        return jobId;
+    }
+
+    @Async("excelExecutor")
+    public void generateExcelAsync(String jobId, List<Employee> employees) {
+
+        log.info("Starting Excel export job {}", jobId);
+
+        jobStore.put(jobId, new ExportJobStatus("PROCESSING", null, null));
+
+        String filePath = EXPORT_DIR + "employees_" + jobId + ".xlsx";
+
+        try (SXSSFWorkbook workbook = new SXSSFWorkbook(100);
+             FileOutputStream fos = new FileOutputStream(filePath)) {
+
+            Sheet sheet = workbook.createSheet("Employees");
+
+            int rowNum = 0;
+
+            // Header
+            Row header = sheet.createRow(rowNum++);
+            header.createCell(0).setCellValue("ID");
+            header.createCell(1).setCellValue("Name");
+            header.createCell(2).setCellValue("Email");
+
+            // Data rows
+            for (Employee emp : employees) {
+                Row row = sheet.createRow(rowNum++);
+                row.createCell(0).setCellValue(emp.getId());
+                row.createCell(1).setCellValue(emp.getName());
+                row.createCell(2).setCellValue(emp.getEmail());
+            }
+
+            workbook.write(fos);
+            workbook.dispose(); // VERY IMPORTANT
+
+            jobStore.put(jobId,
+                    new ExportJobStatus("COMPLETED", filePath, null));
+
+            log.info("Excel export job {} completed", jobId);
+
+        } catch (Exception e) {
+
+            log.error("Excel export failed for job {}", jobId, e);
+
+            jobStore.put(jobId,
+                    new ExportJobStatus("FAILED", null, e.getMessage()));
+        }
+    }
+
+    public ExportJobStatus getStatus(String jobId) {
+        return jobStore.get(jobId);
+    }
+
+    public Resource downloadFile(String jobId) {
+
+        ExportJobStatus status = jobStore.get(jobId);
+
+        if (status == null || !"COMPLETED".equals(status.getStatus())) {
+            throw new RuntimeException("File not ready");
+        }
+
+        return new FileSystemResource(status.getFilePath());
+    }
+}
+
+@RestController
+@RequestMapping("/api/export")
+@RequiredArgsConstructor
+public class ExcelExportController {
+
+    private final ExcelExportService exportService;
+
+    @PostMapping
+    public ResponseEntity<String> startExport(@RequestBody List<Employee> employees) {
+
+        String jobId = exportService.startExport(employees);
+
+        return ResponseEntity.ok(jobId);
+    }
+
+    @GetMapping("/status/{jobId}")
+    public ResponseEntity<ExportJobStatus> status(@PathVariable String jobId) {
+
+        return ResponseEntity.ok(exportService.getStatus(jobId));
+    }
+
+    @GetMapping("/download/{jobId}")
+    public ResponseEntity<Resource> download(@PathVariable String jobId) {
+
+        Resource file = exportService.downloadFile(jobId);
+
+        return ResponseEntity.ok()
+                .header(HttpHeaders.CONTENT_DISPOSITION,
+                        "attachment; filename=" + file.getFilename())
+                .body(file);
+    }
+}
+
