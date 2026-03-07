@@ -1,65 +1,97 @@
-package com.example.export.service;
-
-import com.example.export.repository.ExportRepository;
+import lombok.extern.slf4j.Slf4j;
 import org.apache.poi.ss.usermodel.Row;
 import org.apache.poi.ss.usermodel.Sheet;
 import org.apache.poi.xssf.streaming.SXSSFWorkbook;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 
 import java.io.FileOutputStream;
-import java.sql.ResultSet;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
-import java.util.concurrent.atomic.AtomicInteger;
 
+@Slf4j
 @Service
 public class ExportService {
 
     @Autowired
     private ExportRepository exportRepository;
 
-    // Thread pool for background export
-    private final static int THREADS = 5;
-    private final static var executor = Executors.newFixedThreadPool(THREADS);
+    @Value("${export.excel.directory:${java.io.tmpdir}/excel-exports}")
+    private String exportDirectory;
 
-    public void exportDataToFileAsync(String filePath) {
+    private final ExecutorService executor =
+            Executors.newVirtualThreadPerTaskExecutor(); // Java 21
 
-        CompletableFuture.runAsync(() -> {
-            try (SXSSFWorkbook workbook = new SXSSFWorkbook(100)) {
+    public String exportAsync() throws DQFException {
 
-                Sheet sheet = workbook.createSheet("Data");
+        try {
 
-                // 1️⃣ Write header immediately
-                Row header = sheet.createRow(0);
-                header.createCell(0).setCellValue("ID");
-                header.createCell(1).setCellValue("Name");
-                header.createCell(2).setCellValue("Amount");
+            Files.createDirectories(Path.of(exportDirectory));
 
-                AtomicInteger rowNum = new AtomicInteger(1);
+            String fileName = "export_" + System.currentTimeMillis() + ".xlsx";
+            String filePath = Path.of(exportDirectory, fileName).toString();
 
-                // 2️⃣ Stream rows from PostgreSQL
-                exportRepository.streamProcedureRows((ResultSet rs) -> {
-                    try {
-                        Row row = sheet.createRow(rowNum.getAndIncrement());
-                        row.createCell(0).setCellValue(rs.getInt("id"));
-                        row.createCell(1).setCellValue(rs.getString("name"));
-                        row.createCell(2).setCellValue(rs.getBigDecimal("amount").doubleValue());
-                    } catch (Exception e) {
-                        throw new RuntimeException(e);
-                    }
-                });
-
-                // 3️⃣ Write workbook to disk
-                try (FileOutputStream fos = new FileOutputStream(filePath)) {
-                    workbook.write(fos);
+            CompletableFuture.runAsync(() -> {
+                try {
+                    generateExcel(filePath);
+                } catch (Exception e) {
+                    log.error("Background Excel export failed", e);
                 }
+            }, executor);
 
-                System.out.println("Export completed successfully: " + filePath);
+            return filePath;
 
-            } catch (Exception e) {
-                System.err.println("Export failed: " + e.getMessage());
-            }
-        }, executor);
+        } catch (Exception ex) {
+
+            log.error("Failed to start Excel export", ex);
+
+            throw new DQFException(
+                    "EXPORT_INIT_FAILED",
+                    "Unable to start Excel export process"
+            );
+        }
+    }
+
+    private void generateExcel(String filePath) throws DQFException {
+
+        try (SXSSFWorkbook workbook = new SXSSFWorkbook(100);
+             FileOutputStream fos = new FileOutputStream(filePath)) {
+
+            Sheet sheet = workbook.createSheet("Export");
+
+            Row header = sheet.createRow(0);
+            header.createCell(0).setCellValue("ID");
+            header.createCell(1).setCellValue("Name");
+            header.createCell(2).setCellValue("Amount");
+
+            int[] rowNum = {1};
+
+            exportRepository.streamData(rs -> {
+
+                Row row = sheet.createRow(rowNum[0]++);
+
+                row.createCell(0).setCellValue(rs.getInt("id"));
+                row.createCell(1).setCellValue(rs.getString("name"));
+                row.createCell(2).setCellValue(rs.getDouble("amount"));
+
+            });
+
+            workbook.write(fos);
+
+            log.info("Excel export completed successfully. File: {}", filePath);
+
+        } catch (Exception ex) {
+
+            log.error("Error generating Excel file", ex);
+
+            throw new DQFException(
+                    "EXCEL_GENERATION_FAILED",
+                    "Failed to generate Excel file"
+            );
+        }
     }
 }
