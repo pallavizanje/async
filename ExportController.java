@@ -12,14 +12,28 @@ public class ExportController {
     private ExportService exportService;
 
     @PostMapping("/downloadExcel")
-    public ResponseEntity<String> writeToExcel() {
+    public ResponseEntity<String> writeToExcel() throws DQFException {
 
-        log.info("Excel export request received");
+        log.info("Download Excel request received");
 
-        String filePath = exportService.exportAsync();
+        try {
 
-        return ResponseEntity.ok(
-                "Export started. File will be saved at: " + filePath
-        );
+            String filePath = exportService.exportAsync();
+
+            return ResponseEntity.ok(
+                    "Export started successfully. File will be saved at: " + filePath
+            );
+
+        } catch (DQFException ex) {
+
+            log.error("DQFException occurred during Excel export", ex);
+            throw ex;
+
+        } catch (Exception ex) {
+
+            log.error("Unexpected error while exporting Excel", ex);
+            throw new DQFException("EXCEL_EXPORT_FAILED",
+                    "Unexpected error occurred while exporting Excel");
+        }
     }
 }
