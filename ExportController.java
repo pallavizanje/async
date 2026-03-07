@@ -21,11 +21,11 @@ public class ExportController {
         try {
 
             response.setContentType(
-                "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet");
+                    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet");
 
             response.setHeader(
-                "Content-Disposition",
-                "attachment; filename=OMD_export.xlsx"
+                    "Content-Disposition",
+                    "attachment; filename=\"OMD_export.xlsx\""
             );
 
             OutputStream os = response.getOutputStream();
@@ -34,13 +34,13 @@ public class ExportController {
 
             os.flush();
 
-        } catch (Exception e) {
+        } catch (Exception ex) {
 
-            log.error("Excel download failed", e);
+            log.error("Excel download failed", ex);
 
             throw new DQFException(
-                "EXCEL_DOWNLOAD_FAILED",
-                "Failed to download Excel file"
+                    "EXCEL_DOWNLOAD_FAILED",
+                    "Failed to download Excel file"
             );
         }
     }
