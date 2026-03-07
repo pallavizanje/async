@@ -1,7 +1,9 @@
+import jakarta.servlet.http.HttpServletResponse;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
+
+import java.io.OutputStream;
 
 @Slf4j
 @RestController
@@ -11,29 +13,35 @@ public class ExportController {
     @Autowired
     private ExportService exportService;
 
-    @PostMapping("/downloadExcel")
-    public ResponseEntity<String> writeToExcel() throws DQFException {
+    @GetMapping("/downloadExcel")
+    public void writeToExcel(HttpServletResponse response) throws DQFException {
 
-        log.info("Download Excel request received");
+        log.info("Excel download request received");
 
         try {
 
-            String filePath = exportService.exportAsync();
+            response.setContentType(
+                "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet");
 
-            return ResponseEntity.ok(
-                    "Export started successfully. File will be saved at: " + filePath
+            response.setHeader(
+                "Content-Disposition",
+                "attachment; filename=OMD_export.xlsx"
             );
 
-        } catch (DQFException ex) {
+            OutputStream os = response.getOutputStream();
 
-            log.error("DQFException occurred during Excel export", ex);
-            throw ex;
+            exportService.writeExcel(os);
 
-        } catch (Exception ex) {
+            os.flush();
 
-            log.error("Unexpected error while exporting Excel", ex);
-            throw new DQFException("EXCEL_EXPORT_FAILED",
-                    "Unexpected error occurred while exporting Excel");
+        } catch (Exception e) {
+
+            log.error("Excel download failed", e);
+
+            throw new DQFException(
+                "EXCEL_DOWNLOAD_FAILED",
+                "Failed to download Excel file"
+            );
         }
     }
 }
