@@ -1,47 +1,45 @@
-import jakarta.servlet.http.HttpServletResponse;
-import lombok.extern.slf4j.Slf4j;
-import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.http.HttpHeaders;
+import org.springframework.http.MediaType;
+import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 
-import java.io.OutputStream;
+import java.io.ByteArrayOutputStream;
 
-@Slf4j
 @RestController
 @RequestMapping("/export")
 public class ExportController {
 
-    @Autowired
-    private ExportService exportService;
+    private final ExportService exportService;
 
-    @GetMapping("/downloadExcel")
-    public void writeToExcel(HttpServletResponse response) throws DQFException {
+    public ExportController(ExportService exportService) {
+        this.exportService = exportService;
+    }
 
-        log.info("Excel download request received");
+    /**
+     * POST endpoint for Excel download
+     */
+    @PostMapping
+    public ResponseEntity<byte[]> downloadExcel() throws DOFrameworkServiceException {
 
-        try {
+        try (ByteArrayOutputStream os = new ByteArrayOutputStream()) {
 
-            response.setContentType(
-                    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet");
+            exportService.exportExcel(os);
 
-            response.setHeader(
-                    "Content-Disposition",
-                    "attachment; filename=\"OMD_export.xlsx\""
-            );
+            byte[] bytes = os.toByteArray();
 
-            OutputStream os = response.getOutputStream();
+            HttpHeaders headers = new HttpHeaders();
+            headers.setContentType(MediaType.parseMediaType(
+                    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"));
+            headers.set(HttpHeaders.CONTENT_DISPOSITION,
+                    "attachment; filename=\"export.xlsx\"");
 
-            exportService.writeExcel(os);
+            return ResponseEntity.ok()
+                    .headers(headers)
+                    .body(bytes);
 
-            os.flush();
-
-        } catch (Exception ex) {
-
-            log.error("Excel download failed", ex);
-
-            throw new DQFException(
-                    "EXCEL_DOWNLOAD_FAILED",
-                    "Failed to download Excel file"
-            );
+        } catch (Exception e) {
+            throw new DOFrameworkServiceException("EXPORT_FAILED",
+                    "Failed to generate Excel", e);
         }
     }
 }
