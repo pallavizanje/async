@@ -1,17 +1,12 @@
 import lombok.extern.slf4j.Slf4j;
 import org.apache.poi.ss.usermodel.Row;
 import org.apache.poi.ss.usermodel.Sheet;
+import org.apache.poi.xssf.streaming.SXSSFSheet;
 import org.apache.poi.xssf.streaming.SXSSFWorkbook;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 
-import java.io.FileOutputStream;
-import java.nio.file.Files;
-import java.nio.file.Path;
-import java.util.concurrent.CompletableFuture;
-import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
+import java.io.OutputStream;
 
 @Slf4j
 @Service
@@ -20,49 +15,13 @@ public class ExportService {
     @Autowired
     private ExportRepository exportRepository;
 
-    @Value("${export.excel.directory:${java.io.tmpdir}/excel-exports}")
-    private String exportDirectory;
+    public void writeExcel(OutputStream os) throws DQFException {
 
-    private final ExecutorService executor =
-            Executors.newVirtualThreadPerTaskExecutor(); // Java 21
-
-    public String exportAsync() throws DQFException {
-
-        try {
-
-            Files.createDirectories(Path.of(exportDirectory));
-
-            String fileName = "export_" + System.currentTimeMillis() + ".xlsx";
-            String filePath = Path.of(exportDirectory, fileName).toString();
-
-            CompletableFuture.runAsync(() -> {
-                try {
-                    generateExcel(filePath);
-                } catch (Exception e) {
-                    log.error("Background Excel export failed", e);
-                }
-            }, executor);
-
-            return filePath;
-
-        } catch (Exception ex) {
-
-            log.error("Failed to start Excel export", ex);
-
-            throw new DQFException(
-                    "EXPORT_INIT_FAILED",
-                    "Unable to start Excel export process"
-            );
-        }
-    }
-
-    private void generateExcel(String filePath) throws DQFException {
-
-        try (SXSSFWorkbook workbook = new SXSSFWorkbook(100);
-             FileOutputStream fos = new FileOutputStream(filePath)) {
+        try (SXSSFWorkbook workbook = new SXSSFWorkbook(100)) {
 
             Sheet sheet = workbook.createSheet("Export");
 
+            // Header row
             Row header = sheet.createRow(0);
             header.createCell(0).setCellValue("ID");
             header.createCell(1).setCellValue("Name");
@@ -78,11 +37,20 @@ public class ExportService {
                 row.createCell(1).setCellValue(rs.getString("name"));
                 row.createCell(2).setCellValue(rs.getDouble("amount"));
 
+                // Memory optimization for very large exports
+                if (rowNum[0] % 1000 == 0) {
+                    try {
+                        ((SXSSFSheet) sheet).flushRows(500);
+                    } catch (Exception e) {
+                        log.warn("Error flushing rows", e);
+                    }
+                }
+
             });
 
-            workbook.write(fos);
+            workbook.write(os);
 
-            log.info("Excel export completed successfully. File: {}", filePath);
+            log.info("Excel export completed successfully");
 
         } catch (Exception ex) {
 
