@@ -1,65 +1,88 @@
-import lombok.extern.slf4j.Slf4j;
-import org.apache.poi.ss.usermodel.Row;
-import org.apache.poi.ss.usermodel.Sheet;
-import org.apache.poi.xssf.streaming.SXSSFSheet;
+import org.apache.poi.ss.usermodel.*;
 import org.apache.poi.xssf.streaming.SXSSFWorkbook;
-import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 
 import java.io.OutputStream;
+import java.util.List;
 
-@Slf4j
 @Service
 public class ExportService {
 
-    @Autowired
-    private ExportRepository exportRepository;
+    private final ExportRepository exportRepository;
+    private final Dao dao; // Your DAO for findTableHeaders
 
-    public void writeExcel(OutputStream os) throws DQFException {
+    public ExportService(ExportRepository exportRepository, Dao dao) {
+        this.exportRepository = exportRepository;
+        this.dao = dao;
+    }
 
-        try (SXSSFWorkbook workbook = new SXSSFWorkbook(100)) {
+    public void exportExcel(OutputStream os) throws DOFrameworkServiceException {
 
-            Sheet sheet = workbook.createSheet("Export");
+        try (SXSSFWorkbook wb = new SXSSFWorkbook(100)) {
 
-            // Header row
-            Row header = sheet.createRow(0);
-            header.createCell(0).setCellValue("ID");
-            header.createCell(1).setCellValue("Name");
-            header.createCell(2).setCellValue("Amount");
+            // Header style
+            CellStyle headerStyle = wb.createCellStyle();
+            Font font = wb.createFont();
+            font.setBold(true);
+            font.setFontHeightInPoints((short) 10);
+            font.setFontName("Arial");
+            headerStyle.setFont(font);
+            headerStyle.setAlignment(HorizontalAlignment.CENTER);
 
-            int[] rowNum = {1};
+            // Multi-sheet creation
+            createSheet(wb, "T_DQP_OMD_API_DEF_VLDN", "CALL export_procedure_api_def()", headerStyle);
+            createSheet(wb, "T_DQP_OMD_API_VLDN_RULE_RELN", "CALL export_procedure_rule_reln()", headerStyle);
+            createSheet(wb, "T_DQP_OMD_APP_SYS", "CALL export_procedure_app_sys()", headerStyle);
+            createSheet(wb, "T_DQP_OMD_BUS_TOWERS", "CALL export_procedure_bus_towers()", headerStyle);
 
-            exportRepository.streamData(rs -> {
+            wb.write(os);
+            os.flush();
 
-                Row row = sheet.createRow(rowNum[0]++);
-
-                row.createCell(0).setCellValue(rs.getInt("id"));
-                row.createCell(1).setCellValue(rs.getString("name"));
-                row.createCell(2).setCellValue(rs.getDouble("amount"));
-
-                // Memory optimization for very large exports
-                if (rowNum[0] % 1000 == 0) {
-                    try {
-                        ((SXSSFSheet) sheet).flushRows(500);
-                    } catch (Exception e) {
-                        log.warn("Error flushing rows", e);
-                    }
-                }
-
-            });
-
-            workbook.write(os);
-
-            log.info("Excel export completed successfully");
-
-        } catch (Exception ex) {
-
-            log.error("Error generating Excel file", ex);
-
-            throw new DQFException(
-                    "EXCEL_GENERATION_FAILED",
-                    "Failed to generate Excel file"
-            );
+        } catch (Exception e) {
+            throw new DOFrameworkServiceException("EXCEL_EXPORT_FAILED",
+                    "Failed to generate Excel file", e);
         }
+    }
+
+    private void createSheet(SXSSFWorkbook wb, String sheetName, String procedureCall, CellStyle style) {
+
+        SXSSFSheet sheet = (SXSSFSheet) wb.createSheet(sheetName);
+        sheet.setDefaultColumnWidth(30);
+
+        // Headers dynamically fetched from DAO
+        List<String> headers = dao.findTableHeaders(sheetName.toLowerCase());
+
+        // Create header row
+        Row headerRow = sheet.createRow(0);
+        for (int i = 0; i < headers.size(); i++) {
+            Cell cell = headerRow.createCell(i);
+            cell.setCellValue(headers.get(i).toUpperCase());
+            cell.setCellStyle(style);
+        }
+
+        final int[] rowNum = {1};
+
+        // Stream rows from procedure
+        exportRepository.streamData(rs -> {
+            Row row = sheet.createRow(rowNum[0]++);
+            try {
+                for (int i = 0; i < headers.size(); i++) {
+                    Object value = rs.getObject(headers.get(i));
+                    if (value != null) row.createCell(i).setCellValue(value.toString());
+                }
+            } catch (Exception e) {
+                e.printStackTrace();
+            }
+
+            // Memory optimization
+            if (rowNum[0] % 1000 == 0) {
+                try {
+                    sheet.flushRows(500);
+                } catch (Exception e) {
+                    e.printStackTrace();
+                }
+            }
+
+        }, procedureCall);
     }
 }
